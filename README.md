@@ -96,6 +96,8 @@ The answer to the HTTP request is immediate. Each callback waits a delay. Set th
 
 `POST /mock/cases/reset` clears the open cases.
 
+NHA's Payer Service answers too, the way integrators act as 1518's desks in the sandbox: `.../nhcxpayerservice/v1/get/user-role` names the desk and `.../nhcxpayerservice/wrapper/process/case` takes one action there (`src/server/payerdesk.js` holds the desk chain, which steps were measured and which are predicted). A pre-auth the simulator holds is at PPD-Trust. A claim it holds is at CEX-Trust. A final decision at a desk goes to the HIMS through the desk above. `POST /mock/payer-desk {"caseid","desk","correlationId"}` puts a case at a desk for a test, and `GET /mock/payer-desk` lists them.
+
 ## The playground
 
 The playground lets you learn the payer rules without a HIMS. You pick a scenario and a member. The simulator takes a real request from `fixtures/`, runs it through the same rules, and shows the answer. Use `GET /playground/catalogue`, `POST /playground/preview`, `POST /playground/run` and `POST /playground/reset`. The playground has its own case store, so it does not change the cases of a connected HIMS.

@@ -14,6 +14,7 @@ const callbacks = require('./callbacks');
 const { MessageLog } = require('./log');
 const protocol = require('./protocol');   // NHA protocol checks (hook)
 const timing = require('./timing');       // callback delays (hook)
+const payerdesk = require('./payerdesk'); // NHA's Payer Service: get/user-role and wrapper/process/case
 
 const UI_DIR = path.join(configMod.ROOT, 'ui');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -628,6 +629,25 @@ function createApp(over) {
     return { status: 200, body: { ok: true, id: entry.id, decision } };
   }
 
+  // ------------------------------------------------------------------ NHA's Payer Service (1518's desks)
+  function engineCaseById(id) {
+    const eng = bridge.engine && bridge.engine();
+    if (!eng || typeof eng.cases !== 'function') return null;
+    return eng.cases().filter(c => String(c.number).endsWith(id)).pop() || null;
+  }
+  const desks = payerdesk.create({
+    engineCase: engineCaseById,
+    // A final decision or a query at a desk: 1518 answers the request it holds on that case, as the mock desk does.
+    decide(id, decision, remarks) {
+      const c = engineCaseById(id);
+      if (!c || !c.pendingEvent) return false;
+      const entry = log.items.slice().reverse().find(e => e.kind === 'request' && e.pending && e.correlationId === c.pendingEvent.correlationId);
+      if (!entry) return false;
+      const r = deskDecide(entry.id, { decision, note: remarks || undefined });
+      return r.status === 200;
+    },
+  });
+
   // ------------------------------------------------------------------ router
   async function route(req, res) {
     const url = new URL(req.url, 'http://x');
@@ -689,6 +709,16 @@ function createApp(over) {
     }
     if (m === 'POST' && p.startsWith('/mock/desk/')) {
       const r = deskDecide(p.split('/').pop(), b);
+      return send(res, r.status, r.body);
+    }
+
+    if (m === 'GET' && p === '/mock/payer-desk') return send(res, 200, desks.list());
+    if (m === 'POST' && p === '/mock/payer-desk') { const r = desks.seed(b); return send(res, r.status, r.body); }
+    if (m === 'POST' && (p.endsWith('/nhcxpayerservice/v1/get/user-role') || p.endsWith('/nhcxpayerservice/wrapper/process/case'))) {
+      if (upstreamFault(res)) return;
+      // NHA's refusal of a missing token was not captured; status and words are the mock's
+      if (!req.headers['bearer_auth']) return send(res, 401, { error: { code: 'MOCK-401', message: 'Missing bearer_auth header.' } });
+      const r = p.endsWith('/get/user-role') ? desks.role(b) : desks.act(b);
       return send(res, r.status, r.body);
     }
 
@@ -800,7 +830,7 @@ function createApp(over) {
     while (state.timers.size || state.inflight) await sleep(20);
   }
 
-  return { server, cfg, state, log, keys: kp, close, idle, proto, timer };
+  return { server, cfg, state, log, keys: kp, close, idle, proto, timer, desks };
 }
 
 module.exports = { createApp, orderedDelay };
