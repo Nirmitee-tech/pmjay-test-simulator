@@ -216,6 +216,8 @@ function claimResponse(use, status, ctx) {
       eligible = rate; // real: eligible kept, eligpercent 0 (preauth) or 100 (claim)
       pct = isPreauth ? 0 : 100;
     }
+    // a line 1518 cancelled or kept queried on an approved claim pays nothing (engine/linefates.js; 146290, 146344)
+    if (it.status && (status === 'approved' || status === 'partial')) { eligible = 0; pct = 0; quant = 0; }
     if (!it.prior) { submittedTotal += rate; newEligible += eligible; }
     eligibleTotal += eligible;
     const itemStatus = it.status || st.item;
@@ -225,7 +227,7 @@ function claimResponse(use, status, ctx) {
       adjudication: [
         { category: cat('submitted', 'Submitted Amount'), amount: { value: submitted } },
         { category: cat('eligible', 'Eligible Amount'), amount: { value: eligible } },
-        { category: cat('reason', 'Reason for Adjudication'), reason: { coding: [{ display: reasonText }] } },
+        { category: cat('reason', 'Reason for Adjudication'), reason: { coding: [{ display: it.reason || reasonText }] } },
         { category: cat('eligpercent', 'Eligible %'), value: pct },
         { category: cat('eligquant', 'Eligible Quantity'), value: quant },
         { category: cat('status', 'Item adjudication status'), reason: { coding: [{ code: itemStatus, display: itemStatus }] } },

@@ -1,4 +1,5 @@
 'use strict';
+const Fates = require('./linefates');
 // The mock 1518@hcx: handle() takes one request and returns the callbacks 1518 would send (docs/ARCHITECTURE.md).
 // How 1518 answers, from real sandbox traffic (sender 1518@hcx, read 24 Nov 2026):
 // - a refusal is one response.error callback with ErrorCode and ErrorMessage (e.g. PAYR-1238, real sandbox traffic)
@@ -54,7 +55,8 @@ function kindFor(on, ctx) {
 function forBuilder(on, ctx) {
   // the builders name the admission caseNumber and 1518's case number preAuthRef (src/responses/index.js header)
   const items = (ctx.items || []).map(i => ({ sequence: i.sequence, submitted: i.submitted, quantity: 1,
-    approved: ctx.decision === 'approve' || ctx.decision === 'partial' ? (i.approved != null ? i.approved : i.eligible) : undefined }));
+    approved: ctx.decision === 'approve' || ctx.decision === 'partial' ? (i.approved != null ? i.approved : i.eligible) : undefined,
+    status: i.status, reason: i.reason }));
   return Object.assign({}, ctx, { caseNumber: ctx.admission || undefined, preAuthRef: ctx.caseNumber || undefined,
     items: items.length ? items : undefined, disposition: ctx.note, endpoint: on, action: on,
     code: ctx.error && ctx.error.code, message: ctx.error && ctx.error.message },
@@ -311,10 +313,12 @@ function handleClaim(input, on, bundle, headers, notes, result) {
   const bad = findings.find(f => f.refuse);
   if (bad) return result(refuse(input, on, bad, c && c.number), findings);
   const member = B.member(bundle);
-  const items = priceLines(B.items(bundle));
+  const items = Fates.apply(bundle, kind, priceLines(B.items(bundle)));
   const asked = B.total(bundle) != null ? B.total(bundle) : items.reduce((s, i) => s + i.submitted, 0);
-  // a claim is paid what it asks, up to the approved lines
-  const eligible = items.reduce((s, i) => s + Math.min(i.submitted, Math.max(i.eligible, (c && (c.packages.find(p => p.code === i.code) || {}).eligible) || 0)), 0) || asked;
+  // a claim is paid what it asks, up to the approved lines; a line 1518 cancels or keeps queried is paid nothing (linefates.js)
+  const lineEligible = i => Math.min(i.submitted, Math.max(i.eligible, (c && (c.packages.find(p => p.code === i.code) || {}).eligible) || 0));
+  const fated = items.some(i => i.status);
+  const eligible = fated ? Fates.paid(items, lineEligible) : (items.reduce((s, i) => s + lineEligible(i), 0) || asked);
   // A claim names the pre-auth's case number in insurance.preAuthRef (The HIMS, fixture happy-claim). 1518 answered
   // with that same preAuthRef (real sandbox traffic pre-auth, real sandbox traffic claim ack: both ...2026112090000015), so a case the mock
   // does not hold (a restart, a pre-auth decided elsewhere) is taken under that number, never a new one.
