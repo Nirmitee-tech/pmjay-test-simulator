@@ -126,6 +126,28 @@ const RULES = [
     },
   },
   {
+    id: 'resubmit-needs-approval', code: 'PAYR-1214', actions: [PREAUTH], observed: [PREAUTH],
+    // Workflow 121 (pre-auth resubmission) on a case 1518 has not approved. Seen on 25 Nov 2026 after a rejection at PPD:
+    // nhcx_message 146297 out, 146298 back (case 2026112310000074, A/1551/26). The case number in 1518's message is cut
+    // short to 14 digits in the stored text; the mock names the full number.
+    source: 'real sandbox traffic (25 Nov 2026, nhcx_message 146298)',
+    check(ctx) {
+      if (ctx.workflow !== '121') return [];
+      const c = ctx.caseRec;
+      if (c && c.status === 'approved') return [];
+      return [{ path: 'Claim.related', message: `No previous preauthorization approved record found for the resubmission request for case number ${c ? c.number : ''}. Please initiate a new preauthorization.` }];
+    },
+  },
+  {
+    id: 'resubmit-workflow-16', code: 'ERR-PYR-PRE-039', actions: [PREAUTH], observed: [PREAUTH],
+    // Workflow 16 on the rejected request's correlation, 25 Nov 2026: nhcx_message 146258 out, 146259 back.
+    source: 'real sandbox traffic (25 Nov 2026, nhcx_message 146259)',
+    check(ctx) {
+      if (ctx.workflow !== '16') return [];
+      return [{ path: 'x-hcx-workflow_id', message: 'Invalid workflow id received. Please try again with correct workflow id.' }];
+    },
+  },
+  {
     id: 'one-open-preauth', code: 'PAYR-1238', actions: [PREAUTH], observed: [PREAUTH],
     source: 'real sandbox traffic (9 Nov) and the 18 Nov refusal naming case 2026111890000009',
     check(ctx) {

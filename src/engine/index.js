@@ -234,7 +234,12 @@ function autoApprovedFor(kind, bundle) {
 function handlePreauth(input, on, bundle, headers, notes, result) {
   const scenario = input.scenario;
   const { kind, c: found } = classifyPreauth(bundle, headers);
-  const findings = rules.validate('preauth/submit', bundle, { kind, caseRec: found, raw: input.raw }).concat(notes);
+  const wf = workflow(headers);
+  const findings = rules.validate('preauth/submit', bundle, { kind, caseRec: found, raw: input.raw, workflow: wf }).concat(notes);
+  // 121 on an APPROVED case is accepted and handled like any pre-auth. PREDICTED: 1518's PAYR-1214 wording on a
+  // non-approved case (146298) implies it; no real 1518 acceptance of 121 has been seen yet.
+  if (wf === '121' && found && found.status === 'approved' && !findings.some(f => f.refuse))
+    findings.push({ code: 'PREDICTED', rule: 'resubmit-on-approved', message: 'Workflow 121 on an approved pre-auth is accepted here by prediction; 1518 has not been seen to accept one.', path: '', source: 'prediction from nhcx_message 146298', refuse: false });
   const bad = findings.find(f => f.refuse);
   if (bad) return result(refuse(input, on, bad, found && found.number), findings);
 
