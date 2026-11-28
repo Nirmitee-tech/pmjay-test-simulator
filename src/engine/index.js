@@ -308,6 +308,19 @@ function handlePreauth(input, on, bundle, headers, notes, result) {
 
 function handleClaim(input, on, bundle, headers, notes, result) {
   const scenario = input.scenario;
+  // Discharge (workflow 14), NHA's discharge guideline 27 Nov 2026: 1518 answers once, on claim/on_submit, workflow 261,
+  // "Discharge event acknowledged by Payer/SHA. This is an acknowledgement only..." (real sandbox, message 146540), and the
+  // claim that follows is still a new claim. It is not a claim, so it never settles or closes the case here.
+  if (workflow(headers) === '14') {
+    const ref = B.caseRef(bundle);
+    const dc = ref ? state.findCase(ref) : state.caseFor(B.member(bundle), B.admissionId(bundle));
+    const items = priceLines(B.items(bundle));
+    const ack = cb(input, on, options.decisionMs, 'response.complete', { caseNumber: dc ? dc.number : ref, items, kind: 'discharge',
+      decision: 'approve', outcome: 'complete', amount: 0, discharge: B.discharge(bundle),
+      disposition: 'Discharge event acknowledged by Payer/SHA. This is an acknowledgement only and does not indicate claim adjudication. Please initiate claim submission separately.' });
+    ack.workflowId = '261';
+    return result([ack], notes, { caseNumber: dc ? dc.number : ref });
+  }
   const { kind, c } = classifyClaim(bundle, headers);
   const findings = rules.validate('claim/submit', bundle, { kind, caseRec: c, raw: input.raw }).concat(notes);
   const bad = findings.find(f => f.refuse);
