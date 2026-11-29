@@ -102,6 +102,17 @@ function createApp(over) {
     try { return JSON.parse(fs.readFileSync(path.join(__dirname, '../../fixtures/registry', file), 'utf8')).participantdetails || null; }
     catch (_) { return null; }
   }
+  // The plan answer file is read once; its timestamp is set to now on every answer.
+  let planCache = null;
+  function planAnswer() {
+    try {
+      if (!planCache) planCache = fs.readFileSync(cfg.planAnswerPath, 'utf8');
+      const b = JSON.parse(planCache);
+      if (!b || b.resourceType !== 'Bundle') return null;
+      b.timestamp = new Date(Date.now() + 330 * 60000).toISOString().replace(/\.\d+Z$/, '+05:30');
+      return b;
+    } catch (_) { return null; }
+  }
   function capturedPolicies(type, value) {
     try { const d = JSON.parse(fs.readFileSync(cfg.policiesPath, 'utf8')); const r = d[type + ':' + value]; return Array.isArray(r) && r.length ? r : null; }
     catch (_) { return null; }
@@ -328,6 +339,12 @@ function createApp(over) {
     const findings = r.findings || r.validation || [];
     const pending = r.pending === true;
     const cbs = Array.isArray(r.callbacks) ? r.callbacks : [];
+    // 1518's plan answer from a file (PMJAY_PLAN_ANSWER), when one is set: the engine has no InsurancePlan builder, and
+    // its stub answer has no packages, which a HIMS caches as 1518's newest plan (found on the lanes, 29 Nov 2026).
+    if (action === 'insuranceplan/request' && cfg.planAnswerPath) {
+      const real = planAnswer();
+      if (real) for (const c of cbs) if (c.action === 'insuranceplan/on_request' && c.hcxStatus === 'response.complete') c.bundle = real;
+    }
     log.update(entry.id, {
       requestBundle: bundle, scenario, findings, engine: r.engine, engineError: r.engineError || '',
       sync: r.sync || { status: 202 }, pending, caseNumber: r.caseNumber || '',

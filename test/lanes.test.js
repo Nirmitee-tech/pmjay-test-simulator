@@ -75,3 +75,31 @@ test('integration: a lane started by lanes.sh answers with the payer name (a val
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('integration: PMJAY_PLAN_ANSWER is the plan 1518 answers with, read from the file', async () => {
+  const { createApp } = require('../src/server/app');
+  const H = require('./server.helpers');
+  const jwe = require('../src/server/jwe');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-'));
+  const planFile = path.join(dir, 'plan.json');
+  fs.writeFileSync(planFile, JSON.stringify({ resourceType: 'Bundle', type: 'collection', entry: [{ resource: { resourceType: 'InsurancePlan', id: 'test-plan' } }] }));
+  const hims = H.keyPair();
+  const lis = H.listener();
+  await new Promise(r => lis.server.listen(0, '127.0.0.1', r));
+  const app = createApp({ port: 0, dataDir: dir, callbackBase: 'http://127.0.0.1:' + lis.server.address().port, himsCertPem: hims.publicPem,
+    himsCertPath: '/nonexistent', defaultDelayMs: 5, statusDelayMs: 5, logToFile: false, planAnswerPath: planFile });
+  await new Promise(r => app.server.listen(0, '127.0.0.1', r));
+  try {
+    const port = app.server.address().port;
+    const token = await H.session(port);
+    const cert = (await H.request(port, 'POST', '/participanthcxservice/fetch/certs', { participantid: '1518@hcx' })).json.encryption_cert;
+    const header = H.himsHeader({ recipient: '1518@hcx', workflowId: '4' });
+    const req = { resourceType: 'Bundle', type: 'collection', entry: [{ resource: { resourceType: 'Coverage', subscriberId: 'SBXSTG269', identifier: [{ value: 'PMJAY/HP/S/G' }] } }] };
+    await H.request(port, 'POST', '/hcx/v1/insuranceplan/request', { payload: H.himsEncrypt(JSON.stringify(req), cert, header) }, { bearer_auth: 'Bearer ' + token });
+    await app.idle(); await lis.waitFor(1);
+    const body = JSON.parse(lis.got[0].body);
+    if (!body.payload) assert.fail('1518 refused the plan request: ' + JSON.stringify(body).slice(0, 300));
+    const b = JSON.parse(jwe.decrypt(body.payload, hims.privatePem).payload);
+    assert.strictEqual(b.entry[0].resource.id, 'test-plan');
+  } finally { await app.close(); await new Promise(r => lis.server.close(r)); fs.rmSync(dir, { recursive: true, force: true }); }
+});

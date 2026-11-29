@@ -32,6 +32,9 @@ function load(over) {
     // Optional JSON file of registry policy lists by "<identifiertype>:<value>", in the shape NHA's
     // participant/get/policies answers (see examples/policies.example.json). Unset: one mock policy per known member.
     policiesPath: env('PMJAY_POLICIES', ''),
+    // Optional JSON file holding a whole insuranceplan/on_request bundle, sent as 1518's plan answer. Unset: the engine's
+    // stub, which has no packages. Keep a real one outside this repository.
+    planAnswerPath: env('PMJAY_PLAN_ANSWER', ''),
     // Names for other payer codes on those lists (NHA's registry name for 1000003315@hcx).
     participantNames: JSON.parse(env('PMJAY_PARTICIPANT_NAMES', '{"1000003315@hcx":"ADITYA BIRLA HEALTH INSURANCE"}')),
     // get/policies finds a policy only for these; anything else is HTTP 400 NHCX-1016, as NHA answers it.
