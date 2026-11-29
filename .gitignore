@@ -8,3 +8,6 @@ node_modules/
 *.pfx
 .env
 hims.env
+
+# local lane settings (machine paths and participant ids)
+lanes.local.env
