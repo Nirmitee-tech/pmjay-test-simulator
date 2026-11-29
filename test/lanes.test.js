@@ -103,3 +103,17 @@ test('integration: PMJAY_PLAN_ANSWER is the plan 1518 answers with, read from th
     assert.strictEqual(b.entry[0].resource.id, 'test-plan');
   } finally { await app.close(); await new Promise(r => lis.server.close(r)); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('integration: a payer named "" in PMJAY_PARTICIPANT_NAMES is registered, with a certificate', async () => {
+  const { createApp } = require('../src/server/app');
+  const H = require('./server.helpers');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'names-'));
+  const app = createApp({ port: 0, dataDir: dir, logToFile: false, himsCertPath: '/nonexistent', participantNames: { '1000009999@hcx': '' } });
+  await new Promise(r => app.server.listen(0, '127.0.0.1', r));
+  try {
+    const port = app.server.address().port;
+    const c = await H.request(port, 'POST', '/participanthcxservice/fetch/certs', { participantid: '1000009999@hcx' });
+    assert.strictEqual(c.status, 200, c.text);
+    assert.ok(String(c.json.encryption_cert).includes('BEGIN'));
+  } finally { await app.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

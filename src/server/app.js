@@ -84,7 +84,9 @@ function createApp(over) {
         primary_email: 'test@example.invalid', state: 'Test State', district: 'Test District', signing_cert_path: 'www.test.com/encryption.cert' },
         reg, { encryption_cert: himsCert() || '' });
     }
-    const named = (cfg.participantNames && (cfg.participantNames[c] || cfg.participantNames[bare + '@hcx'])) || (capturedPayers().has(bare) ? '' : null);
+    // a name given as "" still registers the payer (its registry name is not known): only a missing key falls through
+    const names = cfg.participantNames || {};
+    const named = c in names ? names[c] : (bare + '@hcx') in names ? names[bare + '@hcx'] : (capturedPayers().has(bare) ? '' : null);
     if (named != null) return { participant_code: bare + '@hcx', participant_name: named, status: 'Active', roles: ['payor'], role_code: ['10002'],
       endpoint_url: 'http://pmjaymock.local', encryption_cert: kp.certPem };
     return null;
