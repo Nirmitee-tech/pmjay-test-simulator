@@ -49,6 +49,12 @@ test('partial: half the eligible amount', () => {
   fresh();
   const p = engine.handle(H.req('preauth/submit', H.bundle(), S('partial')));
   assert.strictEqual(engine.state.findCase(p.caseNumber).approved, 6000);
+  // the answer the HIMS reads carries the cut amount, not only the case record (29 Nov 2026: the answer said
+  // "Partially approved" with benefit and eligible at the full asked amount)
+  const cr = p.callbacks[1].bundle.entry.map(e => e.resource).find(r => r.resourceType === 'ClaimResponse');
+  const tot = code => cr.total.find(t => t.category.coding[0].code === code).amount.value;
+  assert.strictEqual(tot('benefit'), 6000);
+  assert.strictEqual(tot('eligible'), 6000);
 });
 
 test('query: pre-auth question on the pre-auth, reply approved', () => {

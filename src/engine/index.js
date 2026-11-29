@@ -61,7 +61,7 @@ function kindFor(on, ctx) {
 function forBuilder(on, ctx) {
   // the builders name the admission caseNumber and 1518's case number preAuthRef (src/responses/index.js header)
   const items = (ctx.items || []).map(i => ({ sequence: i.sequence, submitted: i.submitted, quantity: 1,
-    approved: ctx.decision === 'approve' || ctx.decision === 'partial' ? (i.approved != null ? i.approved : i.eligible) : undefined,
+    approved: ctx.decision === 'approve' || ctx.decision === 'partial' ? (i.approved != null ? i.approved : ctx.decision === 'partial' ? Math.round(i.eligible * PARTIAL_SHARE) : i.eligible) : undefined,
     status: i.status, reason: i.reason }));
   return Object.assign({}, ctx, { caseNumber: ctx.admission || undefined, preAuthRef: ctx.caseNumber || undefined,
     items: items.length ? items : undefined, disposition: ctx.note, endpoint: on, action: on,
