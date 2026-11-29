@@ -577,7 +577,7 @@ function createApp(over) {
 
   // ------------------------------------------------------------------ registry payers with no system running
   // A request to any participant other than 1518 or the dummy payer: NHA accepts it (202) and later posts NHCX-1001
-  // to /v1/error/response. Shape copied from the HIMS's audit, 2 Nov 2026, recipient 1000004805@hcx: a JWE whose
+  // to /v1/error/response. Shape from the lab, 2 Nov 2026, recipient 1000004805@hcx: a bare ProtocolResponse (no JWE) whose
   // header echoes our sender and recipient, status request.initiated, empty workflow, a NEW api_call_id; payload a ProtocolResponse
   // carrying the original send's api_call_id. One sample: sent, answered (74 s); PMJAY_UNDELIVERED_MS overrides.
   function unreachable(code) {
@@ -603,7 +603,10 @@ function createApp(over) {
         'x-hcx-debug_details': null, 'x-hcx-domain-header': null, 'x-hcx-entity-type': entity, 'x-hcx-ben-abha-id': null };
       const url = cfg.callbackBase.replace(/\/+$/, '') + '/v1/error/response';
       let d;
-      try { d = cert ? await callbacks.post(url, JSON.stringify({ payload: jwe.encrypt(JSON.stringify(body), cert, hdr) }), cfg.callbackTimeoutMs) : { status: 0, error: 'no the HIMS certificate' }; }
+      // NHA posts this one bare, not as a JWE: the lab's real NHCX-1001 (nhcx_message 112577, 2 Nov 2026) is stored as
+      // "ProtocolResponse - error" with the error code read off the body. Wrapped in a JWE, the HIMS found no error code
+      // in the protected header and spec 21 waited for one that never came (29 Nov 2026).
+      try { d = await callbacks.post(url, JSON.stringify(body), cfg.callbackTimeoutMs); }
       catch (e) { d = { status: 0, error: e.message }; }
       entry.responses = [{ action: 'error/response', at: new Date().toISOString(), url, header: hdr, bundle: body, deliveries: [d] }];
       log.update(entry.id, { responses: entry.responses, delivered: d.status >= 200 && d.status < 300 });

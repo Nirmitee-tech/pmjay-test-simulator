@@ -197,9 +197,10 @@ test('a request to a registry payer with no system comes back as NHCX-1001 on /v
   assert.strictEqual(res.status, 202);
   const got = await lis.waitFor(1);
   assert.strictEqual(got[0].path, '/v1/error/response');
-  const o = jwe.decrypt(JSON.parse(got[0].body).payload, hims.privatePem);
-  assert.strictEqual(o.header['x-hcx-recipient_code'], '1000004805@hcx');
-  assert.strictEqual(JSON.parse(o.payload)['x-hcx-error_details'].code, 'NHCX-1001');
-  assert.strictEqual(JSON.parse(o.payload)['x-hcx-api_call_id'], header['x-hcx-api_call_id'], 'the body names the original send');
-  assert.notStrictEqual(o.header['x-hcx-api_call_id'], header['x-hcx-api_call_id'], 'the header carries a new api_call_id');
+  // bare ProtocolResponse, as NHA sent it to the lab on 2 Nov 2026 (pace-hims nhcx_message 112577: "ProtocolResponse - error")
+  const o = JSON.parse(got[0].body);
+  assert.strictEqual(o.payload, undefined, 'not wrapped in a JWE');
+  assert.strictEqual(o['x-hcx-recipient_code'], '1000004805@hcx');
+  assert.strictEqual(o['x-hcx-error_details'].code, 'NHCX-1001');
+  assert.strictEqual(o['x-hcx-api_call_id'], header['x-hcx-api_call_id'], 'the body names the original send');
 });
