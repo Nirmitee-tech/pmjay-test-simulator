@@ -33,7 +33,8 @@ function items(bundle) {
     const price = it.net && typeof it.net.value === 'number' ? it.net.value
       : it.unitPrice && typeof it.unitPrice.value === 'number' ? it.unitPrice.value : null;
     return {
-      index: i, sequence: it.sequence || i + 1, code: pcode, speciality: code(it.category), quantity: q,
+      index: i, sequence: it.sequence || i + 1, rawSequence: it.sequence,
+      net: it.net && typeof it.net.value === 'number' ? it.net.value : null, code: pcode, speciality: code(it.category), quantity: q,
       hasQuantity: !!it.quantity, amount: price, modifiers: mods,
       strat: mods.filter(m => /^STRAT/i.test(m)),
       isImplant: /^IMP/i.test(pcode || ''),
@@ -115,6 +116,13 @@ function dates(bundle) {
   return { admission, discharge, admissionMs: toMs(admission), dischargeMs: toMs(discharge) };
 }
 
+// Registration date: supportingInfo category OTH, code EDT, as NHA's guide puts it (PLAN-FLAGS 2.22, guide lines 1147-1160)
+// and as the HIMS sends it (fixtures lama-claim, dama-claim).
+function registration(bundle) {
+  const r = supportingInfo(bundle).find(s => s.code === 'EDT');
+  return r ? r.value : null;
+}
+
 function discharge(bundle) {
   const d = supportingInfo(bundle).find(s => s.category === 'DIS');
   return d ? { type: d.code, stage: d.value } : null;
@@ -138,4 +146,4 @@ function claimUse(bundle) { const c = first(bundle, 'Claim'); return c ? c.use :
 function total(bundle) { const c = first(bundle, 'Claim'); return c && c.total && typeof c.total.value === 'number' ? c.total.value : null; }
 
 module.exports = { entries, resources, first, code, claimLike, items, supportingInfo, policies, member, caseRef, relatedPrior,
-  admissionId, toMs, dates, discharge, isNewborn, task, claimUse, total };
+  admissionId, toMs, dates, registration, discharge, isNewborn, task, claimUse, total };

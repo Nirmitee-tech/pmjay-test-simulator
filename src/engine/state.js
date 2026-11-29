@@ -18,6 +18,7 @@ function fresh() {
     cases: {},        // by case number
     counters: {},     // by yyyymmdd
     log: [],
+    discharges: {},   // discharge (workflow 14) acknowledged, by case number and by member|admission
   };
 }
 function walletStart() { return (plan.policy && plan.policy.generalCost && plan.policy.generalCost.value) || 500000; }
@@ -94,7 +95,20 @@ function spend(member, amount) {
   if (m) m.wallet = Math.max(0, m.wallet - amount);
 }
 
+// A claim on workflow 16 needs a discharge before it (PAYR-1376, seen in the lab).
+function dischargeKeys({ caseRec, ref, member, admission }) {
+  return [caseRec && caseRec.number, ref, member && admission ? member + '|' + admission : null].filter(Boolean);
+}
+function markDischarged(o) {
+  if (o.caseRec) o.caseRec.discharged = true;
+  for (const k of dischargeKeys(o)) store.discharges[k] = true;
+}
+function wasDischarged(o) {
+  if (o.caseRec && o.caseRec.discharged) return true;
+  return dischargeKeys(o).some(k => store.discharges && store.discharges[k]);
+}
+
 function record(entry) { store.log.push(Object.assign({ at: new Date().toISOString() }, entry)); }
 
 module.exports = { CASE_PREFIX, OPEN, reset, get, use, fresh, addMember, nextCaseNumber, openCase, seedCase, findCase, caseFor, openPreauthFor,
-  walletLeft, spend, record, walletStart };
+  walletLeft, spend, record, walletStart, markDischarged, wasDischarged };

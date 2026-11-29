@@ -36,6 +36,12 @@ let options = { queuedMs: 300, decisionMs: 1500, paymentMs: 3000 };
 function setOptions(o) { options = Object.assign({}, options, o || {}); return options; }
 
 function normalise(action) { return String(action || '').replace(/^\/?(v\d+\/)?/, '').replace(/^\//, ''); }
+// PREDICTED from the discharge guideline (row 21), not seen in real traffic: where the biometric user token travels.
+function userToken(headers) {
+  const h = headers || {};
+  const v = h['x-hcx-user_token'] != null ? h['x-hcx-user_token'] : h['x-hcx-user-token'];
+  return v == null ? null : String(v);
+}
 function workflow(headers) {
   const h = headers || {};
   return String(h['x-hcx-workflow_id'] || h['x-hcx-workflow-id'] || h.workflow_id || h.workflowId || '').trim();
@@ -265,7 +271,7 @@ function handlePreauth(input, on, bundle, headers, notes, result) {
       const amt = decision === 'partial' ? Math.round(eligible * PARTIAL_SHARE) : eligible;
       c.status = 'approved';
       c.approved = amt;
-      c.packages = items.map(i => ({ code: i.code, eligible: decision === 'partial' ? Math.round(i.eligible * PARTIAL_SHARE) : i.eligible, speciality: i.speciality, strat: i.strat }));
+      c.packages = items.map(i => ({ sequence: i.sequence, code: i.code, eligible: decision === 'partial' ? Math.round(i.eligible * PARTIAL_SHARE) : i.eligible, speciality: i.speciality, strat: i.strat }));
       c.history.push({ event: kind === 'enhancement' ? 'enhancement-approved' : 'preauth-approved', amount: amt, at: Date.now() });
       return Object.assign({ decision, outcome: 'complete', amount: amt, note: decision === 'partial' ? 'Partially approved' : 'Approved' }, ctxBase);
     }
@@ -311,18 +317,28 @@ function handleClaim(input, on, bundle, headers, notes, result) {
   // Discharge (workflow 14), NHA's discharge guideline 27 Nov 2026: 1518 answers once, on claim/on_submit, workflow 261,
   // "Discharge event acknowledged by Payer/SHA. This is an acknowledgement only..." (real sandbox, message 146540), and the
   // claim that follows is still a new claim. It is not a claim, so it never settles or closes the case here.
-  if (workflow(headers) === '14') {
+  const wf = workflow(headers);
+  if (wf === '14') {
     const ref = B.caseRef(bundle);
     const dc = ref ? state.findCase(ref) : state.caseFor(B.member(bundle), B.admissionId(bundle));
+    const caseNumber = dc ? dc.number : ref;
+    // NHA's discharge validations (rules.js, action 'discharge'). A refusal goes back as for any other PAYR refusal on
+    // claim/on_submit: one response.error with the code and text.
+    const df = rules.validate(rules.DISCHARGE, bundle, { caseRec: dc, caseNumber: caseNumber || B.admissionId(bundle), raw: input.raw,
+      workflow: wf, userToken: userToken(headers) }).concat(notes);
+    const dbad = df.find(f => f.refuse);
+    if (dbad) return result(refuse(input, on, dbad, caseNumber), df);
     const items = priceLines(B.items(bundle));
-    const ack = cb(input, on, options.decisionMs, 'response.complete', { caseNumber: dc ? dc.number : ref, items, kind: 'discharge',
+    const ack = cb(input, on, options.decisionMs, 'response.complete', { caseNumber, items, kind: 'discharge',
       decision: 'approve', outcome: 'complete', amount: 0, discharge: B.discharge(bundle),
       disposition: 'Discharge event acknowledged by Payer/SHA. This is an acknowledgement only and does not indicate claim adjudication. Please initiate claim submission separately.' });
     ack.workflowId = '261';
-    return result([ack], notes, { caseNumber: dc ? dc.number : ref });
+    state.markDischarged({ caseRec: dc, ref, member: B.member(bundle), admission: B.admissionId(bundle) });
+    return result([ack], df, { caseNumber });
   }
   const { kind, c } = classifyClaim(bundle, headers);
-  const findings = rules.validate('claim/submit', bundle, { kind, caseRec: c, raw: input.raw }).concat(notes);
+  const discharged = state.wasDischarged({ caseRec: c, ref: B.caseRef(bundle), member: B.member(bundle), admission: B.admissionId(bundle) });
+  const findings = rules.validate('claim/submit', bundle, { kind, caseRec: c, raw: input.raw, workflow: wf, discharged, userToken: userToken(headers) }).concat(notes);
   const bad = findings.find(f => f.refuse);
   if (bad) return result(refuse(input, on, bad, c && c.number), findings);
   const member = B.member(bundle);
@@ -414,7 +430,7 @@ function desk({ caseNumber, decision, amount, note }) {
     if (decision === 'approve' || decision === 'partial') {
       const amt = amount != null ? amount : decision === 'partial' ? Math.round(ev.eligible * PARTIAL_SHARE) : ev.eligible;
       c.status = 'approved'; c.approved = amt;
-      c.packages = ev.items.map(i => ({ code: i.code, eligible: i.eligible, speciality: i.speciality, strat: i.strat }));
+      c.packages = ev.items.map(i => ({ sequence: i.sequence, code: i.code, eligible: i.eligible, speciality: i.speciality, strat: i.strat }));
       ctx = Object.assign({ decision, outcome: 'complete', amount: amt, note: note || 'Approved' }, ctxBase);
     } else if (decision === 'reject') {
       c.status = 'rejected'; c.rejections = (c.rejections || 0) + 1;

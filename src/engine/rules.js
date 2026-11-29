@@ -22,8 +22,192 @@ const COVER = 'coverageeligibility/check';
 const PLAN = 'insuranceplan/request';
 const PREAUTH = 'preauth/submit';
 const CLAIM = 'claim/submit';
+// The discharge: claim/submit with workflow 14, answered on claim/on_submit workflow 261. Its own action name here so
+// the discharge checks of NHA's "Discharge implementation guideline" (27 Nov 2026, section 7) run only on it.
+const DISCHARGE = 'discharge';
+const GUIDE = "NHA Discharge implementation guideline (27 Nov 2026), section 7";
+const caseNo = ctx => ctx.caseNumber || (ctx.caseRec && ctx.caseRec.number) || B.admissionId(ctx.bundle) || '';
+const isNA = v => v == null || String(v).trim() === '' || /^n\/?a$/i.test(String(v).trim());
+// PREDICTED from the guideline, not seen in real traffic: "expected date-time format" is read as an ISO date or FHIR
+// dateTime that parses (the HIMS sends 2026-11-17T07:08:43+05:30, fixture lama-claim).
+const goodDate = v => /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/.test(String(v).trim()) && B.toMs(v) != null;
+const STAGES = ['after surgery', 'before surgery', 'during surgery'];
+// PREDICTED: the plan flag AllowedAdmissionBeforeRegistrationInDays is 5 in the 1518 plan as read in PLAN-FLAGS 2.22;
+// the mock's plan.json does not carry it, so the number is kept here.
+const REGISTRATION_MAX_DAYS = 5;
+const LM100_TEXT = n => `No procedure with code LM100 received with 'Requested' status for case number ${n}. Please try again with valid data. For PMJAY claims, if case comes under LAMA/DAMA scenario with beneficiary being discharged before surgery or during surgery, procedure with code LM100 is mandatory. Only this procedure code will be accepted for LAMA/DAMA case, and all other previous preauthorization approved items will get disqualified for the claim submission.`;
+// PAYR-1363: neither a biometric user token nor the Authentication Consent Questionnaire answer. PREDICTED, not seen in
+// real traffic: how the answer is recognised. The plan's questionnaire id is not known to the mock, so any
+// QuestionnaireResponse whose questionnaire, title or item text names "Authentication Consent" counts.
+const CONSENT_TEXT = n => `Response for Authentication Consent Questionnaire is missing for case number ${n}. This must be sent if the biometric authentication for patient is not available during discharge. For new claim request, either biometric authentication for patient during discharge, or response for Authentication Consent questionnaire must be sent. Please check/update the insurance plan for the policy for the details of the questionnaire.`;
+function hasConsentAnswer(bundle) {
+  return B.resources(bundle, 'QuestionnaireResponse').some(q => /authentication\s*consent/i.test(JSON.stringify([q.questionnaire, q.title, (q.item || []).map(i => i.text)])));
+}
+function consentProblem(ctx) {
+  if (ctx.userToken != null && String(ctx.userToken).trim() !== '') return [];
+  if (hasConsentAnswer(ctx.bundle)) return [];
+  return [{ path: 'QuestionnaireResponse', message: CONSENT_TEXT(caseNo(ctx)) }];
+}
+function lamaBeforeOrDuring(bundle) {
+  const d = B.discharge(bundle);
+  return !!d && /^(LAMA|DAMA)$/i.test(d.type || '') && /^(before|during) surgery$/i.test(String(d.stage || '').trim());
+}
+function lm100Problem(ctx) {
+  if (!lamaBeforeOrDuring(ctx.bundle)) return [];
+  const lm = ctx.items.find(i => i.code === 'LM100');
+  // PREDICTED: the bundle has no item status, so a line that is present counts as Requested.
+  if (!lm) return [{ path: 'Claim.item', message: LM100_TEXT(caseNo(ctx)) }];
+  const used = ((ctx.caseRec && ctx.caseRec.packages) || []).map(p => p.sequence).filter(x => x != null);
+  if (used.includes(lm.sequence)) return [{ path: `item[${lm.index}].sequence`, message: LM100_TEXT(caseNo(ctx)) }];
+  return [];
+}
 
 const RULES = [
+  {
+    id: 'discharge-workflow', code: 'PAYR-1375', actions: [PREAUTH], observed: [],
+    // PREDICTED from the guideline, not seen in real traffic: the discharge is routed by workflow 14 on claim/submit,
+    // so the one wrong-workflow case the mock can tell apart is workflow 14 sent to preauth/submit.
+    source: GUIDE + ', row 1; predicted',
+    check(ctx) {
+      if (ctx.workflow !== '14') return [];
+      return [{ path: 'x-hcx-workflow_id', message: 'Invalid workflow requested. Hence request will not be processed further.' }];
+    },
+  },
+  {
+    id: 'claim-needs-discharge', code: 'PAYR-1376', actions: [CLAIM], observed: [CLAIM],
+    // Seen in the lab on a claim on workflow 16 sent with no discharge (workflow 14) before it. Only workflow 16 is
+    // checked: older callers that send no workflow id are left as they were.
+    source: 'real sandbox traffic (lab, claim on workflow 16 without a prior discharge); chat 5 Nov 2026, five teams',
+    check(ctx) {
+      if (ctx.workflow !== '16' || ctx.discharged) return [];
+      return [{ path: 'x-hcx-workflow_id', message: 'No Discharge information received. Hence request will not be processed. Please send discharge information prior to claim submission.' }];
+    },
+  },
+  {
+    id: 'claim-consent-or-biometric', code: 'PAYR-1363', actions: [CLAIM], observed: [CLAIM],
+    // Only on workflow 16, as for PAYR-1376.
+    source: 'real sandbox traffic, seen once in real traffic, 28 Nov 2026 (lab)',
+    check(ctx) { return ctx.workflow === '16' ? consentProblem(ctx) : []; },
+  },
+  {
+    id: 'lama-dama-lm100-claim', code: 'PAYR-1362', actions: [CLAIM], observed: [CLAIM],
+    // Seen in the lab on a LAMA claim without LM100. Only on workflow 16, as for PAYR-1376, so headerless callers keep
+    // their old answers.
+    source: 'real sandbox traffic (lab, LAMA claim without LM100); ' + GUIDE + ', rows 19 and 20',
+    check(ctx) { return ctx.workflow === '16' ? lm100Problem(ctx) : []; },
+  },
+  {
+    id: 'discharge-beneficiary', code: 'PAYR-1102', actions: [DISCHARGE], observed: [],
+    // PREDICTED: "configured beneficiary identifier validation" is not published; the mock asks for 6 to 30 letters,
+    // digits or hyphens (SBXSTG269 passes).
+    source: GUIDE + ', row 2; predicted',
+    check(ctx) {
+      const m = B.member(ctx.bundle);
+      if (!m || !/^[A-Za-z0-9-]{6,30}$/.test(m)) return [{ path: 'Coverage.subscriberId', message: 'Invalid PMJAY ID requested. Please try again with a valid id.' }];
+      return [];
+    },
+  },
+  {
+    id: 'discharge-items', code: 'PAYR-1344', actions: [DISCHARGE], observed: [],
+    source: GUIDE + ', row 3',
+    check(ctx) { return ctx.items.length ? [] : [{ path: 'Claim.item', message: 'No details found for the requested procedures in the system.' }]; },
+  },
+  {
+    id: 'discharge-item-sequence', code: 'PAYR-1361', actions: [DISCHARGE], observed: [],
+    source: GUIDE + ', row 4',
+    check(ctx) {
+      const i = ctx.items.find(x => !(typeof x.rawSequence === 'number' && Number.isInteger(x.rawSequence) && x.rawSequence >= 1));
+      if (i) return [{ path: `item[${i.index}].sequence`, message: `Invalid item sequence received as ${i.rawSequence == null ? 'null' : i.rawSequence} for case number ${caseNo(ctx)}. Please try again with valid data.` }];
+      return [];
+    },
+  },
+  {
+    id: 'discharge-item-code', code: 'PAYR-1360', actions: [DISCHARGE], observed: [],
+    // PREDICTED: "configured code validation" read as a package code in the plan, or an implant code the plan lists.
+    source: GUIDE + ', row 5; plan.json packages; predicted',
+    check(ctx) {
+      const implants = new Set();
+      for (const p of Object.values(plan.packages)) for (const x of p.implants || []) implants.add(x.code);
+      const i = ctx.items.find(x => !x.code || !(pkg(x.code) || implants.has(x.code)));
+      if (i) return [{ path: `item[${i.index}].productOrService`, message: `Invalid item code received as ${i.code || 'null'} for item sequence ${i.sequence} case number ${caseNo(ctx)}. Please try again with valid data.` }];
+      return [];
+    },
+  },
+  {
+    id: 'discharge-speciality', code: 'PAYR-1351', actions: [DISCHARGE], observed: [],
+    // PREDICTED: valid means one of the specialities the plan lists for that package; an implant line needs one present.
+    source: GUIDE + ', row 6; plan.json specialities; predicted',
+    check(ctx) {
+      for (const i of ctx.items) {
+        const p = pkg(i.code);
+        const allowed = p ? (p.specialities && p.specialities.length ? p.specialities : [p.speciality]) : null;
+        if (!i.speciality || (allowed && !allowed.includes(i.speciality)))
+          return [{ path: `item[${i.index}].category`, message: `Invalid speciality code received as ${i.speciality || 'null'} for procedure ${i.code} for case number ${caseNo(ctx)}. Please try again with valid data.` }];
+      }
+      return [];
+    },
+  },
+  {
+    id: 'discharge-quantity', code: 'PAYR-1349', actions: [DISCHARGE], observed: [],
+    source: GUIDE + ', row 7',
+    check(ctx) {
+      const i = ctx.items.find(x => !(typeof x.quantity === 'number' && x.quantity > 0));
+      if (i) return [{ path: `item[${i.index}].quantity`, message: `Invalid procedure quantity received as ${i.quantity == null ? 'null' : i.quantity} for procedure ${i.code} for case number ${caseNo(ctx)}. Please try again with valid data.` }];
+      return [];
+    },
+  },
+  {
+    id: 'discharge-net', code: 'PAYR-1350', actions: [DISCHARGE], observed: [],
+    source: GUIDE + ', row 8',
+    check(ctx) {
+      const i = ctx.items.find(x => !(typeof x.net === 'number' && x.net >= 0));
+      if (i) return [{ path: `item[${i.index}].net`, message: `Invalid procedure net amount received as INR ${i.net == null ? 'null' : i.net} for procedure ${i.code} for case number ${caseNo(ctx)}. Please try again with valid data.` }];
+      return [];
+    },
+  },
+  {
+    id: 'discharge-stage', code: 'PAYR-1324', actions: [DISCHARGE], observed: [],
+    // The stage is the valueString of supportingInfo category DIS (fixtures lama-claim, dama-claim, death-*). Matched
+    // without regard to case: the HIMS sends "Before Surgery", the guideline writes "Before surgery".
+    source: GUIDE + ', row 9; fixtures lama-claim, dama-claim',
+    check(ctx) {
+      const d = B.discharge(ctx.bundle);
+      if (!d || !STAGES.includes(String(d.stage || '').trim().toLowerCase())) return [{ path: 'Claim.supportingInfo[DIS]', message: `Invalid discharge stage received for case number ${caseNo(ctx)}. Hence the request will not be processed.` }];
+      return [];
+    },
+  },
+  {
+    id: 'discharge-admission-date', code: 'PAYR-1325', actions: [DISCHARGE], observed: [],
+    source: GUIDE + ', row 10',
+    check(ctx) { return isNA(B.dates(ctx.bundle).admission) ? [{ path: 'Claim.supportingInfo[ADDD]', message: `Invalid admission date received for case number ${caseNo(ctx)}. Hence the request will not be processed.` }] : []; },
+  },
+  {
+    id: 'discharge-admission-format', code: 'PAYR-1327', actions: [DISCHARGE], observed: [],
+    source: GUIDE + ', row 11; format predicted',
+    check(ctx) { const v = B.dates(ctx.bundle).admission; return !isNA(v) && !goodDate(v) ? [{ path: 'Claim.supportingInfo[ADDD]', message: `Invalid admission date format received for case number ${caseNo(ctx)}. Hence the request will not be processed.` }] : []; },
+  },
+  {
+    id: 'discharge-discharge-date', code: 'PAYR-1326', actions: [DISCHARGE], observed: [],
+    source: GUIDE + ', row 12',
+    check(ctx) { return isNA(B.dates(ctx.bundle).discharge) ? [{ path: 'Claim.supportingInfo[DSDE]', message: `Invalid discharge date received for case number ${caseNo(ctx)}. Hence the request will not be processed.` }] : []; },
+  },
+  {
+    id: 'discharge-discharge-format', code: 'PAYR-1328', actions: [DISCHARGE], observed: [],
+    source: GUIDE + ', row 13; format predicted',
+    check(ctx) { const v = B.dates(ctx.bundle).discharge; return !isNA(v) && !goodDate(v) ? [{ path: 'Claim.supportingInfo[DSDE]', message: `Invalid discharge date format received for case number ${caseNo(ctx)}. Hence the request will not be processed.` }] : []; },
+  },
+  {
+    id: 'discharge-registration-date', code: 'PAYR-1329', actions: [DISCHARGE], observed: [],
+    // PREDICTED from the guideline, not seen in real traffic: the registration date is read from supportingInfo
+    // OTH/EDT only (B.registration), with no fallback, since the guideline makes it mandatory.
+    source: GUIDE + ', row 14; EDT per PLAN-FLAGS 2.22; predicted',
+    check(ctx) { return isNA(B.registration(ctx.bundle)) ? [{ path: 'Claim.supportingInfo[EDT]', message: `Invalid registration date received for case number ${caseNo(ctx)}. Hence the request will not be processed.` }] : []; },
+  },
+  {
+    id: 'discharge-registration-format', code: 'PAYR-1330', actions: [DISCHARGE], observed: [],
+    source: GUIDE + ', row 15; format predicted',
+    check(ctx) { const v = B.registration(ctx.bundle); return !isNA(v) && !goodDate(v) ? [{ path: 'Claim.supportingInfo[EDT]', message: `Invalid registration date format received for case number ${caseNo(ctx)}. Hence the request will not be processed.` }] : []; },
+  },
   {
     id: 'plan-request-policy', code: 'PAYR-1402', actions: [PLAN], observed: [PLAN],
     source: 'fixture error-payr-1402-requested-policy-100217-found-not-be-ass (12 Nov 2026)',
@@ -238,14 +422,60 @@ const RULES = [
     },
   },
   {
-    id: 'admission-after-discharge', code: 'PAYR-1357', actions: [CLAIM], observed: [CLAIM],
-    source: 'fixture error-payr-1357-admission-date-cannot-be-after-the-disch (16 Nov 2026); accepted once the discharge carried a time',
+    id: 'admission-after-discharge', code: 'PAYR-1357', actions: [CLAIM, DISCHARGE], observed: [CLAIM],
+    // On the discharge from NHA's discharge guideline (27 Nov 2026, row 16), same text.
+    source: 'fixture error-payr-1357-admission-date-cannot-be-after-the-disch (16 Nov 2026); accepted once the discharge carried a time; ' + GUIDE + ', row 16',
     check(ctx) {
       const d = B.dates(ctx.bundle);
       if (d.admissionMs != null && d.dischargeMs != null && d.admissionMs > d.dischargeMs)
         return [{ path: 'Claim.supportingInfo[DSDE]', message: 'Admission date cannot be after the discharge date. Hence request will not be processed. Please correct the data and try again.' }];
       return [];
     },
+  },
+  {
+    id: 'discharge-registration-window', code: 'PAYR-1358', actions: [DISCHARGE], observed: [],
+    // PREDICTED: counted as registration minus admission, in whole days; registration before admission passes
+    // (the real lama-claim fixture carries EDT months before ADDD).
+    source: GUIDE + ', row 17; window from PLAN-FLAGS 2.22 (AllowedAdmissionBeforeRegistrationInDays 5); predicted',
+    check(ctx) {
+      const a = B.dates(ctx.bundle).admissionMs;
+      const r = B.toMs(B.registration(ctx.bundle));
+      if (a != null && r != null && (r - a) > REGISTRATION_MAX_DAYS * 86400000)
+        return [{ path: 'Claim.supportingInfo[EDT]', message: `Registration of the patient is allowed maximum upto ${REGISTRATION_MAX_DAYS} days after admission. Hence request will not be processed. Please correct the data and try again.` }];
+      return [];
+    },
+  },
+  {
+    id: 'discharge-requested-treatment', code: 'PAYR-1318', actions: [DISCHARGE], observed: [],
+    // PREDICTED: the bundle has no item status, so "Requested" is read as a procedure line (an item that is not an implant).
+    source: GUIDE + ', row 18; predicted',
+    check(ctx) { return packageLines(ctx.items).length ? [] : [{ path: 'Claim.item', message: `No requested treatment plan found for case number ${caseNo(ctx)}. Please try again with valid items.` }]; },
+  },
+  {
+    id: 'discharge-lama-dama-lm100', code: 'PAYR-1362', actions: [DISCHARGE], observed: [],
+    // Rows 19 and 20 share one code and one text: no LM100, or LM100 on a sequence the pre-auth already used.
+    // The pre-auth's sequences come from the case the mock holds; a case it does not hold has none to compare.
+    source: GUIDE + ', rows 19 and 20',
+    check: lm100Problem,
+  },
+  {
+    id: 'discharge-user-token', code: 'PAYR-1366', actions: [DISCHARGE], observed: [],
+    // PREDICTED from the guideline, not seen in real traffic: where the token travels is not published. The mock reads
+    // header x-hcx-user_token (or x-hcx-user-token) and accepts a three-part JWT shape; only a supplied token is checked.
+    source: GUIDE + ', row 21; carrier and format predicted',
+    check(ctx) {
+      const t = ctx.userToken;
+      if (t == null) return [];
+      if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(String(t).trim()))
+        return [{ path: 'x-hcx-user_token', message: 'Invalid biometric user token received. Please try again with valid biometric details of the beneficiary. For any issues with biometric, please try with Authentication Consent Questionnaire for discharge, details for which has been received in insurance plan.' }];
+      return [];
+    },
+  },
+  {
+    id: 'discharge-consent-or-biometric', code: 'PAYR-1363', actions: [DISCHARGE], observed: [],
+    // Seen on a claim; on the discharge because its text says "during discharge".
+    source: 'real sandbox traffic, seen once in real traffic, 28 Nov 2026 (lab); applied to the discharge by prediction',
+    check: consentProblem,
   },
   {
     id: 'unpriced-line', code: 'PAYR-1323', actions: [CLAIM], observed: [CLAIM],
@@ -319,4 +549,4 @@ function list() {
   return RULES.concat(NOTES).map(r => ({ id: r.id, code: r.code, actions: r.actions, observed: r.observed || [], source: r.source }));
 }
 
-module.exports = { RULES, NOTES, validate, list, PMJAY_POLICY, pkg, yes, conservative, COVER, PLAN, PREAUTH, CLAIM };
+module.exports = { RULES, NOTES, validate, list, PMJAY_POLICY, pkg, yes, conservative, COVER, PLAN, PREAUTH, CLAIM, DISCHARGE, REGISTRATION_MAX_DAYS };

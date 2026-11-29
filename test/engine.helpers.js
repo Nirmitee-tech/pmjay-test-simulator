@@ -27,6 +27,7 @@ function bundle(o = {}) {
   const si = [];
   if (o.admission !== false) si.push({ sequence: 1, category: { coding: [{ code: 'ONS' }] }, code: { coding: [{ code: 'ADDD' }] }, valueString: o.admitted || '2026-11-16T09:00:00+05:30' });
   if (o.discharged) si.push({ sequence: 2, category: { coding: [{ code: 'ONS' }] }, code: { coding: [{ code: 'DSDE' }] }, valueString: o.discharged });
+  if (o.registered) si.push({ sequence: 5, category: { coding: [{ code: 'OTH' }] }, code: { coding: [{ code: 'EDT' }] }, valueString: o.registered });
   if (o.dis) si.push({ sequence: 3, category: { coding: [{ code: 'DIS' }] }, code: { coding: [{ code: o.dis[0] }] }, valueString: o.dis[1] });
   if (o.attachment !== undefined) si.push({ sequence: 4, category: { coding: [{ code: o.attachCategory || 'ATT' }] }, code: { coding: [{ code: 'FB' }] }, valueAttachment: { contentType: 'application/pdf', data: o.attachment === null ? undefined : o.attachment } });
   const claim = {
@@ -42,8 +43,16 @@ function bundle(o = {}) {
       link: o.newborn ? [{ type: 'refer', other: { reference: 'urn:uuid:child' } }] : undefined } },
     { fullUrl: 'urn:uuid:cov', resource: { resourceType: 'Coverage', subscriberId: o.member || 'SBXSTG269', identifier: (o.policies || ['PMJAY/HP/S/G', 'PMJAY/HP/S/G']).map(v => ({ value: v })) } },
   ];
+  if (o.consent) entry.push({ fullUrl: 'urn:uuid:consent', resource: { resourceType: 'QuestionnaireResponse', status: 'completed',
+    questionnaire: 'https://payer.gov.in/policy/questionnaire/consent', item: [{ linkId: '1', text: 'Authentication Consent Questionnaire', answer: [{ valueString: 'Yes' }] }] } });
   if (o.newborn) entry.push({ fullUrl: 'urn:uuid:child', resource: { resourceType: 'Patient', name: [{ text: 'TEST CHILD' }], gender: 'male', birthDate: '2026-11-15' } });
   return { resourceType: 'Bundle', type: 'collection', entry };
+}
+
+// A discharge (workflow 14) that passes every check of NHA's discharge guideline: discharge type and stage in DIS,
+// admission, discharge and registration (OTH/EDT) dates.
+function discharge(o = {}) {
+  return bundle(Object.assign({ use: 'claim', discharged: '2026-11-18T12:00:00+05:30', dis: ['DTH', 'After Surgery'], registered: '2026-11-16T09:00:00+05:30', consent: true }, o));
 }
 
 function cover(o = {}) {
@@ -73,4 +82,4 @@ function planTask(policy) {
 let n = 0;
 function req(action, b, headers) { n++; return { action, apiCallId: 'api-' + n, correlationId: 'corr-' + n, sender: 'hims@hcx', recipient: '1518@hcx', headers: headers || {}, bundle: b }; }
 
-module.exports = { PDF, BAD_PDF, line, bundle, cover, ceLine, cancelTask, planTask, req };
+module.exports = { PDF, BAD_PDF, line, bundle, discharge, cover, ceLine, cancelTask, planTask, req };
