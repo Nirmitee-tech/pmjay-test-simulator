@@ -252,6 +252,9 @@ function claimResponse(use, status, ctx) {
     requestor: { reference: `${prefix}/organization/provider/${provider}` },
     outcome: st.outcome,
   });
+  // The discharge acknowledgement (workflow 261) carries no outcome: all 10 real 261 answers of 27-28 Nov 2026 (lab audit,
+  // found by the replay check on 29 Nov).
+  if (ctx.kind === 'discharge') delete cr.outcome;
   if (dispo != null) cr.disposition = dispo;
   // Real: pre-auth answers always carry preAuthRef; claim answers only on the queued ack.
   if (isPreauth || status === 'queued') cr.preAuthRef = preAuthRefOf(ctx, now);

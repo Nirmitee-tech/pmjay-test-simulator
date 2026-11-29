@@ -27,7 +27,6 @@ const CASES = [
   // LM100 on sequence 1, which the pre-auth's SG059A already used
   ['PAYR-1362', { dis: ['DAMA', 'During Surgery'], items: [L('LM100', { speciality: 'SG', amount: 1800, strat: 'STRAT006a' })] }, { dis: ['DAMA', 'During Surgery'], items: [L('SG059A'), L('LM100', { speciality: 'SG', amount: 1800, strat: 'STRAT006a' })] }],
   ['PAYR-1366', {}, {}, { 'x-hcx-user_token': 'not-a-token' }, { 'x-hcx-user_token': 'aaa.bbb.ccc' }],
-  ['PAYR-1363', { consent: false }, { consent: false }, {}, { 'x-hcx-user_token': 'aaa.bbb.ccc' }],
 ];
 // o carries preAuthRef and, over the server, the admission and member of the pre-auth
 const build = (spec, o) => typeof spec === 'function' ? spec(o) : H.discharge(Object.assign({}, o, spec));

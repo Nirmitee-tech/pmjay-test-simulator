@@ -21,6 +21,8 @@ test('a discharge gets one acknowledgement on 261 and the claim after it is stil
   assert.strictEqual(d.callbacks.length, 1, JSON.stringify(d.findings));
   assert.strictEqual(d.callbacks[0].workflowId, '261');
   assert.strictEqual(d.callbacks[0].hcxStatus, 'response.complete');
+  const cr = d.callbacks[0].bundle.entry.map(e => e.resource).find(r => r.resourceType === 'ClaimResponse');
+  assert.ok(cr && !('outcome' in cr), 'the real 261 acknowledgements carry no outcome');
   const c = engine.handle(H.req('claim/submit', H.bundle({ use: 'claim', preAuthRef: ref, consent: true }), WF('16')));
   assert.ok(!c.findings.some(f => f.refuse), JSON.stringify(c.findings));
   assert.strictEqual(c.callbacks[0].hcxStatus, 'response.partial');
@@ -98,4 +100,9 @@ test('PAYR-1363 on the claim (workflow 16): no token and no consent answer; pass
   const v = (b, t) => rules.validate(rules.CLAIM, b, { workflow: '16', discharged: true, userToken: t }).some(f => f.code === 'PAYR-1363');
   assert.strictEqual(v(H.bundle({ use: 'claim', preAuthRef: ref, consent: true })), false);
   assert.strictEqual(v(H.bundle({ use: 'claim', preAuthRef: ref }), 'aaa.bbb.ccc'), false);
+});
+
+test('a discharge with no biometric token and no consent answer is acknowledged: NHA acknowledged 10 such on 27-28 Nov 2026', () => {
+  const b = H.discharge({ consent: false });
+  assert.ok(!rules.validate(rules.DISCHARGE, b, { workflow: '14' }).some(f => f.code === 'PAYR-1363'));
 });

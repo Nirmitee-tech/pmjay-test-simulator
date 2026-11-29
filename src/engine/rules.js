@@ -471,12 +471,9 @@ const RULES = [
       return [];
     },
   },
-  {
-    id: 'discharge-consent-or-biometric', code: 'PAYR-1363', actions: [DISCHARGE], observed: [],
-    // Seen on a claim; on the discharge because its text says "during discharge".
-    source: 'real sandbox traffic, seen once in real traffic, 28 Nov 2026 (lab); applied to the discharge by prediction',
-    check: consentProblem,
-  },
+  // Withdrawn 29 Nov 2026: PAYR-1363 on the discharge (workflow 14). It was a prediction from the message text; a replay
+  // of 10 real discharges NHA acknowledged on 27-28 Nov with no biometric token and no consent answer showed 1518 does
+  // not ask for either at discharge. PAYR-1363 stays on the claim (claim-consent-or-biometric), where it was seen.
   {
     id: 'unpriced-line', code: 'PAYR-1323', actions: [CLAIM], observed: [CLAIM],
     // 1518 said "wallet" but the cause was the line: LM100 with no room level, wrong speciality, 12,000; accepted at
